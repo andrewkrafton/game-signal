@@ -1,228 +1,61 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 
 // ============================================
-// 가속도 계산 유틸리티 함수들
+// 신호 점수 계산 (실제 데이터만 사용)
 // ============================================
 
-const calculateSignalScore = (game) => {
+const calculateSignalScore = (game, allGames = []) => {
+  // 실제 수집된 데이터로 점수 계산 (정규화 개선)
   const weights = {
-    wishlistGrowth: 0.30,
-    redditMentions: 0.20,
-    twitchViewers: 0.15,
-    googleTrends: 0.15,
-    sentiment: 0.10,
-    crossPlatform: 0.10
+    redditBuzz: 0.35,           // Reddit 버즈
+    steamReviews: 0.25,         // Steam 리뷰 수
+    steamPlaytime: 0.20,        // 플레이타임
+    reviewRatio: 0.15,          // 긍정 리뷰 비율
+    engagement: 0.05            // 참여도 (리뷰/소유자 비율)
   };
   
-  const normalize = (value, max) => Math.min((value / max) * 100, 100);
+  // 로그 스케일 정규화 (큰 숫자 차이를 더 잘 구분)
+  const normalizeLog = (value, baseline = 1) => {
+    if (value <= 0) return 0;
+    return Math.min(Math.log10(value + 1) / Math.log10(baseline + 1) * 100, 100);
+  };
+  
+  // 긍정 리뷰 비율 계산
+  const totalReviews = (game.steamReviews || 0) + (game.steamReviewsNegative || 0);
+  const reviewRatio = totalReviews > 0 ? ((game.steamReviews || 0) / totalReviews) * 100 : 0;
+  
+  // 소유자 수 파싱
+  const parseOwners = (ownersStr) => {
+    if (!ownersStr) return 0;
+    const match = ownersStr.match(/[\d,]+/);
+    if (!match) return 0;
+    return parseInt(match[0].replace(/,/g, ''));
+  };
+  
+  const owners = parseOwners(game.steamOwners);
+  const engagement = owners > 0 ? ((game.steamReviews || 0) / owners) * 100000 : 0; // 리뷰 참여율
   
   const scores = {
-    wishlistGrowth: normalize(game.wishlistAcceleration, 500),
-    redditMentions: normalize(game.redditAcceleration, 300),
-    twitchViewers: normalize(game.twitchGrowth, 200),
-    googleTrends: normalize(game.googleTrendsGrowth, 150),
-    sentiment: game.sentiment,
-    crossPlatform: game.crossPlatformSignal ? 100 : 0
+    redditBuzz: normalizeLog(game.redditBuzzScore || 0, 50000),     // Reddit upvote 5만개 기준
+    steamReviews: normalizeLog(game.steamReviews || 0, 100000),     // 리뷰 10만개 기준
+    steamPlaytime: normalizeLog(game.steamPlaytime || 0, 5000),     // 5000시간 기준
+    reviewRatio: reviewRatio,                                        // 이미 0-100
+    engagement: Math.min(engagement * 20, 100)                      // 참여율 (0-100 스케일)
   };
   
-  return Math.round(
-    Object.keys(weights).reduce((total, key) => total + scores[key] * weights[key], 0)
-  );
+  const finalScore = Object.keys(weights).reduce((total, key) => total + scores[key] * weights[key], 0);
+  
+  return Math.round(finalScore * 10) / 10; // 소수점 1자리
 };
 
 const getSignalGrade = (score) => {
-  if (score >= 80) return { grade: 'HOT', color: 'red', emoji: '🔴', action: '48시간 내 검토' };
-  if (score >= 60) return { grade: 'RISING', color: 'orange', emoji: '🟠', action: '주간 리포트 포함' };
-  if (score >= 40) return { grade: 'WATCH', color: 'yellow', emoji: '🟡', action: '관찰 리스트' };
+  if (score >= 90) return { grade: 'HOT', color: 'red', emoji: '🔴', action: '즉시 검토 필요' };
+  if (score >= 70) return { grade: 'RISING', color: 'orange', emoji: '🟠', action: '주간 리포트 포함' };
+  if (score >= 60) return { grade: 'WATCH', color: 'yellow', emoji: '🟡', action: '관찰 리스트' };
   return { grade: 'NORMAL', color: 'gray', emoji: '⚪', action: '자동 모니터링' };
 };
-
-// ============================================
-// 샘플 데이터
-// ============================================
-
-const sampleGames = [
-  {
-    id: 1,
-    name: "Whispers in Static",
-    studio: "Liminal Works",
-    genre: "Horror",
-    releaseStatus: "coming_soon",
-    releaseDate: "2025-03-15",
-    wishlistCurrent: 28000,
-    wishlistWeekAgo: 12000,
-    wishlistMonthAgo: 8000,
-    wishlistVelocity: 133,
-    wishlistAcceleration: 245,
-    redditMentions7d: 723,
-    redditMentions30d: 156,
-    redditAcceleration: 312,
-    twitchViewers: 4200,
-    twitchGrowth: 180,
-    googleTrendsGrowth: 95,
-    sentiment: 89,
-    sentimentChange: 15,
-    reviews: 834,
-    reviewsGrowth: 315,
-    crossPlatformSignal: true,
-    thumbnail: "👁️",
-    signals: ["🚀 가속도 급등", "📈 Reddit 폭발", "✨ 신규 발견"],
-    firstDetected: "2일 전",
-    dailyData: [120, 145, 180, 210, 340, 580, 890, 1200, 1800, 2400, 3200, 4800, 7200, 9500]
-  },
-  {
-    id: 2,
-    name: "Hollow Depths",
-    studio: "Moonveil Studios",
-    genre: "Metroidvania",
-    releaseStatus: "coming_soon",
-    releaseDate: "2025-04-20",
-    wishlistCurrent: 89000,
-    wishlistWeekAgo: 45000,
-    wishlistMonthAgo: 28000,
-    wishlistVelocity: 98,
-    wishlistAcceleration: 156,
-    redditMentions7d: 342,
-    redditMentions30d: 180,
-    redditAcceleration: 89,
-    twitchViewers: 15420,
-    twitchGrowth: 120,
-    googleTrendsGrowth: 78,
-    sentiment: 87,
-    sentimentChange: 12,
-    reviews: 2847,
-    reviewsGrowth: 219,
-    crossPlatformSignal: true,
-    thumbnail: "🎮",
-    signals: ["🚀 가속도 급등", "👀 위시리스트 급증"],
-    firstDetected: "5일 전",
-    dailyData: [800, 850, 920, 1100, 1400, 1900, 2600, 3200, 4100, 5200, 6800, 8500, 10200, 12000]
-  },
-  {
-    id: 3,
-    name: "Starforge Colony",
-    studio: "Unknown",
-    genre: "Colony Sim",
-    releaseStatus: "coming_soon",
-    releaseDate: "2025-05-01",
-    wishlistCurrent: 45000,
-    wishlistWeekAgo: 32000,
-    wishlistMonthAgo: 25000,
-    wishlistVelocity: 41,
-    wishlistAcceleration: 78,
-    redditMentions7d: 189,
-    redditMentions30d: 120,
-    redditAcceleration: 58,
-    twitchViewers: 8930,
-    twitchGrowth: 65,
-    googleTrendsGrowth: 42,
-    sentiment: 92,
-    sentimentChange: 8,
-    reviews: 1205,
-    reviewsGrowth: 164,
-    crossPlatformSignal: false,
-    thumbnail: "🚀",
-    signals: ["✨ 신규 발견", "⭐ 고평가"],
-    firstDetected: "1주 전",
-    dailyData: [500, 520, 560, 610, 680, 750, 840, 920, 1050, 1180, 1320, 1480, 1650, 1850]
-  },
-  {
-    id: 4,
-    name: "Blade Nomad",
-    studio: "Iron Petal Games",
-    genre: "Action RPG",
-    releaseStatus: "released",
-    releaseDate: "2025-01-10",
-    wishlistCurrent: 156000,
-    wishlistWeekAgo: 142000,
-    wishlistMonthAgo: 125000,
-    wishlistVelocity: 10,
-    wishlistAcceleration: -15,
-    redditMentions7d: 567,
-    redditMentions30d: 620,
-    redditAcceleration: -8,
-    twitchViewers: 22100,
-    twitchGrowth: 25,
-    googleTrendsGrowth: 12,
-    sentiment: 74,
-    sentimentChange: -5,
-    reviews: 5621,
-    reviewsGrowth: 81,
-    crossPlatformSignal: false,
-    thumbnail: "⚔️",
-    signals: ["📉 감성 하락"],
-    firstDetected: "3주 전",
-    dailyData: [4500, 4600, 4550, 4700, 4650, 4800, 4750, 4900, 4850, 5000, 5100, 5050, 5200, 5150]
-  },
-  {
-    id: 5,
-    name: "Echoes of Ember",
-    studio: "First Light Interactive",
-    genre: "Souls-like",
-    releaseStatus: "coming_soon",
-    releaseDate: "2025-06-15",
-    wishlistCurrent: 15000,
-    wishlistWeekAgo: 4500,
-    wishlistMonthAgo: 1200,
-    wishlistVelocity: 233,
-    wishlistAcceleration: 420,
-    redditMentions7d: 89,
-    redditMentions30d: 12,
-    redditAcceleration: 642,
-    twitchViewers: 1200,
-    twitchGrowth: 340,
-    googleTrendsGrowth: 280,
-    sentiment: 94,
-    sentimentChange: 0,
-    reviews: 0,
-    reviewsGrowth: 0,
-    crossPlatformSignal: true,
-    thumbnail: "🔥",
-    signals: ["🚀 가속도 급등", "📈 Reddit 폭발", "✨ 신규 발견", "⭐ 고평가"],
-    firstDetected: "3일 전",
-    dailyData: [50, 65, 85, 120, 180, 290, 480, 750, 1100, 1600, 2300, 3200, 4500, 6200]
-  },
-  {
-    id: 6,
-    name: "Cloud Garden",
-    studio: "Serene Dev",
-    genre: "Cozy Sim",
-    releaseStatus: "coming_soon",
-    releaseDate: "2025-04-01",
-    wishlistCurrent: 32000,
-    wishlistWeekAgo: 18000,
-    wishlistMonthAgo: 12000,
-    wishlistVelocity: 78,
-    wishlistAcceleration: 95,
-    redditMentions7d: 156,
-    redditMentions30d: 85,
-    redditAcceleration: 84,
-    twitchViewers: 3500,
-    twitchGrowth: 92,
-    googleTrendsGrowth: 68,
-    sentiment: 96,
-    sentimentChange: 2,
-    reviews: 245,
-    reviewsGrowth: 120,
-    crossPlatformSignal: true,
-    thumbnail: "🌸",
-    signals: ["✨ 신규 발견", "⭐ 고평가"],
-    firstDetected: "6일 전",
-    dailyData: [300, 350, 420, 510, 620, 780, 950, 1150, 1400, 1700, 2050, 2450, 2900, 3400]
-  }
-];
-
-const genreBuzzData = [
-  { genre: "Souls-like", mentions7d: 12400, mentions30d: 8200, acceleration: 51, trend: "up" },
-  { genre: "Cozy Sim", mentions7d: 9800, mentions30d: 6100, acceleration: 61, trend: "up" },
-  { genre: "Horror", mentions7d: 8900, mentions30d: 7200, acceleration: 24, trend: "up" },
-  { genre: "Colony Sim", mentions7d: 7600, mentions30d: 6800, acceleration: 12, trend: "up" },
-  { genre: "Metroidvania", mentions7d: 6200, mentions30d: 5900, acceleration: 5, trend: "stable" },
-  { genre: "Action RPG", mentions7d: 15400, mentions30d: 16200, acceleration: -5, trend: "down" },
-  { genre: "Roguelike", mentions7d: 11200, mentions30d: 12800, acceleration: -13, trend: "down" }
-];
 
 // ============================================
 // 메인 컴포넌트
@@ -231,29 +64,179 @@ const genreBuzzData = [
 export default function Home() {
   const [activeTab, setActiveTab] = useState('overview');
   const [selectedGame, setSelectedGame] = useState(null);
-  const [timeRange, setTimeRange] = useState('7d');
   const [releaseFilter, setReleaseFilter] = useState('all');
   const [genreFilter, setGenreFilter] = useState('all');
   const [sortBy, setSortBy] = useState('signalScore');
+  const [categoryFilter, setCategoryFilter] = useState('all'); // 새로운 필터 추가
+  
+  // API에서 데이터 가져오기
+  const [games, setGames] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [lastUpdated, setLastUpdated] = useState(null);
+  const [isCollecting, setIsCollecting] = useState(false);
 
-  const gamesWithScores = sampleGames.map(game => ({
+  // CSV 다운로드 함수
+  const downloadCSV = () => {
+    const headers = ['순위', '게임명', 'Signal Score', 'Reddit 버즈', 'Steam 리뷰', '평균 플레이타임', '소유자', '장르'];
+    const rows = filteredGames.map((game, idx) => [
+      idx + 1,
+      game.name,
+      game.signalScore,
+      game.redditBuzzScore || 0,
+      game.steamReviews || 0,
+      game.steamPlaytime || 0,
+      game.steamOwners || 0,
+      game.genre
+    ]);
+    
+    const csvContent = [
+      headers.join(','),
+      ...rows.map(row => row.map(cell => `"${cell}"`).join(','))
+    ].join('\n');
+    
+    const blob = new Blob(['\ufeff' + csvContent], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `game-signal-${new Date().toISOString().split('T')[0]}.csv`;
+    link.click();
+  };
+
+  // Excel 다운로드 함수 (HTML 테이블 형식)
+  const downloadExcel = () => {
+    const headers = ['순위', '게임명', 'Signal Score', 'Reddit 버즈', 'Steam 리뷰', '평균 플레이타임', '소유자', '장르'];
+    const rows = filteredGames.map((game, idx) => [
+      idx + 1,
+      game.name,
+      game.signalScore,
+      game.redditBuzzScore || 0,
+      game.steamReviews || 0,
+      game.steamPlaytime || 0,
+      game.steamOwners || 0,
+      game.genre
+    ]);
+    
+    const htmlTable = `
+      <table>
+        <thead><tr>${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody>
+      </table>
+    `;
+    
+    const blob = new Blob([htmlTable], { type: 'application/vnd.ms-excel' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `game-signal-${new Date().toISOString().split('T')[0]}.xls`;
+    link.click();
+  };
+
+  // 데이터 불러오기
+  const fetchGames = async () => {
+    try {
+      setLoading(true);
+      const response = await fetch(`/api/games`);
+      const result = await response.json();
+      
+      if (result.success) {
+        setGames(result.data);
+        setLastUpdated(new Date(result.lastUpdated));
+      }
+    } catch (error) {
+      console.error('데이터 로드 실패:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // 새 데이터 수집
+  const collectNewData = async () => {
+    try {
+      setIsCollecting(true);
+      const response = await fetch(`/api/collect`, { method: 'POST' });
+      const result = await response.json();
+      
+      if (result.success) {
+        setGames(result.data);
+        setLastUpdated(new Date(result.timestamp));
+        alert(`✅ ${result.data.length}개 게임 데이터 수집 완료!`);
+      }
+    } catch (error) {
+      console.error('데이터 수집 실패:', error);
+      alert('❌ 데이터 수집 실패');
+    } finally {
+      setIsCollecting(false);
+    }
+  };
+
+  // 컴포넌트 마운트 시 데이터 로드
+  useEffect(() => {
+    fetchGames();
+  }, []);
+
+  // 자동 새로고침 (1시간마다)
+  useEffect(() => {
+    const interval = setInterval(() => {
+      fetchGames();
+    }, 60 * 60 * 1000); // 1시간
+
+    return () => clearInterval(interval);
+  }, []);
+
+  const gamesWithScores = games.map(game => ({
     ...game,
     signalScore: calculateSignalScore(game)
   }));
+
+  // 실제 데이터로 장르별 집계 계산
+  const genreBuzzData = React.useMemo(() => {
+    const genreMap = {};
+    
+    gamesWithScores.forEach(game => {
+      const genre = game.genre || 'Unknown';
+      if (!genreMap[genre]) {
+        genreMap[genre] = {
+          genre,
+          totalBuzz: 0,
+          gameCount: 0
+        };
+      }
+      genreMap[genre].totalBuzz += (game.redditBuzzScore || 0);
+      genreMap[genre].gameCount += 1;
+    });
+    
+    return Object.values(genreMap)
+      .map(g => ({
+        genre: g.genre,
+        totalBuzz: g.totalBuzz,
+        avgBuzz: Math.round(g.totalBuzz / g.gameCount),
+        gameCount: g.gameCount
+      }))
+      .sort((a, b) => b.totalBuzz - a.totalBuzz);
+  }, [gamesWithScores]);
 
   const filteredGames = gamesWithScores
     .filter(game => {
       if (releaseFilter === 'coming_soon' && game.releaseStatus !== 'coming_soon') return false;
       if (releaseFilter === 'released' && game.releaseStatus !== 'released') return false;
       if (genreFilter !== 'all' && game.genre !== genreFilter) return false;
+      
+      // 카테고리 필터 추가
+      if (categoryFilter === 'hot' && game.signalScore < 90) return false;
+      if (categoryFilter === 'rising' && (game.signalScore < 70 || game.signalScore >= 90)) return false;
+      if (categoryFilter === 'quality') {
+        const totalReviews = (game.steamReviews || 0) + (game.steamReviewsNegative || 0);
+        const ratio = totalReviews > 100 ? (game.steamReviews || 0) / totalReviews : 0;
+        if (ratio < 0.9 || totalReviews < 1000) return false;
+      }
+      if (categoryFilter === 'engagement' && (game.steamPlaytime || 0) < 1000) return false;
+      
       return true;
     })
     .sort((a, b) => {
       switch (sortBy) {
         case 'signalScore': return b.signalScore - a.signalScore;
-        case 'acceleration': return b.wishlistAcceleration - a.wishlistAcceleration;
-        case 'wishlist': return b.wishlistCurrent - a.wishlistCurrent;
-        case 'sentiment': return b.sentiment - a.sentiment;
+        case 'reddit': return (b.redditBuzzScore || 0) - (a.redditBuzzScore || 0);
+        case 'reviews': return (b.steamReviews || 0) - (a.steamReviews || 0);
+        case 'playtime': return (b.steamPlaytime || 0) - (a.steamPlaytime || 0);
         default: return b.signalScore - a.signalScore;
       }
     });
@@ -264,92 +247,131 @@ export default function Home() {
     return num.toString();
   };
 
-  const getAccelerationColor = (acc) => {
-    if (acc >= 200) return 'text-red-400';
-    if (acc >= 100) return 'text-orange-400';
-    if (acc >= 50) return 'text-yellow-400';
-    if (acc > 0) return 'text-green-400';
+  const getAccelerationColor = (value) => {
+    if (value >= 80) return 'text-red-400';
+    if (value >= 50) return 'text-orange-400';
+    if (value >= 20) return 'text-yellow-400';
+    if (value > 0) return 'text-green-400';
     return 'text-zinc-500';
   };
 
-  const getAccelerationBg = (acc) => {
-    if (acc >= 200) return 'bg-red-500/20 border-red-500/30';
-    if (acc >= 100) return 'bg-orange-500/20 border-orange-500/30';
-    if (acc >= 50) return 'bg-yellow-500/20 border-yellow-500/30';
+  const getAccelerationBg = (value) => {
+    if (value >= 90) return 'bg-red-500/20 border-red-500/30';
+    if (value >= 70) return 'bg-orange-500/20 border-orange-500/30';
+    if (value >= 60) return 'bg-yellow-500/20 border-yellow-500/30';
     return 'bg-zinc-800/50 border-zinc-700/30';
   };
 
   // Overview 탭
   const OverviewTab = () => {
-    const hotGames = gamesWithScores.filter(g => g.signalScore >= 80);
-    const risingGames = gamesWithScores.filter(g => g.signalScore >= 60 && g.signalScore < 80);
-    const acceleratingGames = gamesWithScores.filter(g => g.wishlistAcceleration >= 100);
+    const hotGames = gamesWithScores.filter(g => g.signalScore >= 90);
+    const risingGames = gamesWithScores.filter(g => g.signalScore >= 70 && g.signalScore < 90);
+    
+    // 더 의미있는 지표들
+    const highQualityGames = gamesWithScores.filter(g => {
+      const totalReviews = (g.steamReviews || 0) + (g.steamReviewsNegative || 0);
+      const ratio = totalReviews > 100 ? (g.steamReviews || 0) / totalReviews : 0;
+      return ratio >= 0.9 && totalReviews >= 1000; // 90% 이상 긍정 + 리뷰 1000개 이상
+    });
+    
+    const deepEngagementGames = gamesWithScores.filter(g => (g.steamPlaytime || 0) >= 1000); // 1000시간 이상
+    
+    const avgScore = gamesWithScores.length > 0 
+      ? (gamesWithScores.reduce((sum, g) => sum + g.signalScore, 0) / gamesWithScores.length).toFixed(1)
+      : 0;
     
     return (
       <div className="space-y-6">
         {/* 핵심 지표 카드 */}
         <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-          <div className="bg-gradient-to-br from-red-900/30 to-red-950/30 border border-red-800/30 rounded-xl p-5">
+          <div 
+            onClick={() => setCategoryFilter(categoryFilter === 'hot' ? 'all' : 'hot')}
+            className={`bg-gradient-to-br from-red-900/30 to-red-950/30 border rounded-xl p-5 cursor-pointer transition-all hover:scale-105 ${
+              categoryFilter === 'hot' ? 'border-red-500 ring-2 ring-red-500/50' : 'border-red-800/30'
+            }`}
+          >
             <div className="text-red-400 text-sm mb-1 flex items-center gap-1">
               🔴 HOT Signal
             </div>
             <div className="text-3xl font-bold text-white">{hotGames.length}</div>
             <div className="text-red-400/70 text-sm mt-1">즉시 검토 필요</div>
           </div>
-          <div className="bg-gradient-to-br from-orange-900/30 to-orange-950/30 border border-orange-800/30 rounded-xl p-5">
+          <div 
+            onClick={() => setCategoryFilter(categoryFilter === 'rising' ? 'all' : 'rising')}
+            className={`bg-gradient-to-br from-orange-900/30 to-orange-950/30 border rounded-xl p-5 cursor-pointer transition-all hover:scale-105 ${
+              categoryFilter === 'rising' ? 'border-orange-500 ring-2 ring-orange-500/50' : 'border-orange-800/30'
+            }`}
+          >
             <div className="text-orange-400 text-sm mb-1 flex items-center gap-1">
               🟠 RISING
             </div>
             <div className="text-3xl font-bold text-white">{risingGames.length}</div>
             <div className="text-orange-400/70 text-sm mt-1">주목할 만함</div>
           </div>
-          <div className="bg-gradient-to-br from-purple-900/30 to-purple-950/30 border border-purple-800/30 rounded-xl p-5">
-            <div className="text-purple-400 text-sm mb-1 flex items-center gap-1">
-              🚀 가속도 급등
+          <div 
+            onClick={() => setCategoryFilter(categoryFilter === 'quality' ? 'all' : 'quality')}
+            className={`bg-gradient-to-br from-blue-900/30 to-blue-950/30 border rounded-xl p-5 cursor-pointer transition-all hover:scale-105 ${
+              categoryFilter === 'quality' ? 'border-blue-500 ring-2 ring-blue-500/50' : 'border-blue-800/30'
+            }`}
+          >
+            <div className="text-blue-400 text-sm mb-1 flex items-center gap-1">
+              💎 고품질
             </div>
-            <div className="text-3xl font-bold text-white">{acceleratingGames.length}</div>
-            <div className="text-purple-400/70 text-sm mt-1">100%+ 가속</div>
+            <div className="text-3xl font-bold text-white">{highQualityGames.length}</div>
+            <div className="text-blue-400/70 text-sm mt-1">긍정 90%+</div>
           </div>
-          <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-5">
-            <div className="text-zinc-500 text-sm mb-1">출시 예정 추적</div>
-            <div className="text-3xl font-bold text-white">
-              {gamesWithScores.filter(g => g.releaseStatus === 'coming_soon').length}
-            </div>
-            <div className="text-zinc-500 text-sm mt-1">게임</div>
+          <div 
+            onClick={() => setCategoryFilter(categoryFilter === 'engagement' ? 'all' : 'engagement')}
+            className={`bg-gradient-to-br from-purple-900/30 to-purple-950/30 border rounded-xl p-5 cursor-pointer transition-all hover:scale-105 ${
+              categoryFilter === 'engagement' ? 'border-purple-500 ring-2 ring-purple-500/50' : 'border-purple-800/30'
+            }`}
+          >
+            <div className="text-purple-400 text-sm mb-1">🎮 고몰입</div>
+            <div className="text-3xl font-bold text-white">{deepEngagementGames.length}</div>
+            <div className="text-purple-400/70 text-sm mt-1">1000h+ 플레이</div>
           </div>
-          <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-5">
-            <div className="text-zinc-500 text-sm mb-1">전체 모니터링</div>
-            <div className="text-3xl font-bold text-white">4,247</div>
-            <div className="text-zinc-500 text-sm mt-1">게임</div>
+          <div 
+            onClick={() => setCategoryFilter('all')}
+            className={`bg-zinc-900/50 border rounded-xl p-5 cursor-pointer transition-all hover:scale-105 ${
+              categoryFilter === 'all' ? 'border-zinc-500 ring-2 ring-zinc-500/50' : 'border-zinc-800'
+            }`}
+          >
+            <div className="text-zinc-400 text-sm mb-1">📊 평균 점수</div>
+            <div className="text-3xl font-bold text-white">{avgScore}</div>
+            <div className="text-zinc-500 text-sm mt-1">{gamesWithScores.length}개 게임</div>
           </div>
         </div>
-
-        {/* 가속도 급등 알림 배너 */}
-        {acceleratingGames.length > 0 && (
-          <div className="bg-gradient-to-r from-purple-900/40 via-pink-900/40 to-red-900/40 border border-purple-500/30 rounded-xl p-4">
-            <div className="flex items-center gap-3">
-              <div className="text-2xl animate-pulse">🚨</div>
-              <div className="flex-1">
-                <div className="text-white font-semibold">가속도 급등 감지!</div>
-                <div className="text-purple-200/70 text-sm">
-                  {acceleratingGames.map(g => g.name).join(', ')} - 위시리스트 증가 속도가 급격히 빨라지고 있습니다
-                </div>
-              </div>
-              <button className="px-4 py-2 bg-purple-600 hover:bg-purple-500 rounded-lg text-sm font-medium transition-colors">
-                상세 보기
-              </button>
-            </div>
-          </div>
-        )}
 
         {/* 메인 그리드 */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Signal Score 기반 게임 리스트 */}
           <div className="lg:col-span-2 bg-zinc-900/50 border border-zinc-800 rounded-xl p-6">
             <div className="flex items-center justify-between mb-5">
-              <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-                <span>🎯</span> Signal Score 순위
-              </h2>
+              <div>
+                <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                  <span>🎯</span> Signal Score 순위
+                </h2>
+                <div className="flex items-center gap-2 mt-1">
+                  <p className="text-xs text-zinc-500">
+                    {categoryFilter === 'all' 
+                      ? 'Signal Score 높은 순 상위 7개 (전체는 Trending 탭에서)'
+                      : 'Signal Score 높은 순으로 전체 표시'
+                    }
+                  </p>
+                  {categoryFilter !== 'all' && (
+                    <button
+                      onClick={() => setCategoryFilter('all')}
+                      className="text-xs px-2 py-1 bg-zinc-700 hover:bg-zinc-600 text-white rounded-md transition-colors"
+                    >
+                      {categoryFilter === 'hot' && '🔴 HOT만 표시 중'}
+                      {categoryFilter === 'rising' && '🟠 RISING만 표시 중'}
+                      {categoryFilter === 'quality' && '💎 고품질만 표시 중'}
+                      {categoryFilter === 'engagement' && '🎮 고몰입만 표시 중'}
+                      <span className="ml-1">✕</span>
+                    </button>
+                  )}
+                </div>
+              </div>
               <div className="flex items-center gap-2 text-xs text-zinc-500">
                 <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500"></span> HOT</span>
                 <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-orange-500"></span> RISING</span>
@@ -358,23 +380,50 @@ export default function Home() {
             </div>
             
             <div className="space-y-3">
-              {filteredGames.slice(0, 6).map((game, index) => {
+              {filteredGames.length === 0 ? (
+                <div className="text-center py-12 text-zinc-500">
+                  <div className="text-4xl mb-3">🔍</div>
+                  <div className="text-sm">해당 조건의 게임이 없습니다</div>
+                  <button
+                    onClick={() => setCategoryFilter('all')}
+                    className="mt-4 px-4 py-2 bg-zinc-700 hover:bg-zinc-600 rounded-lg text-sm transition-colors"
+                  >
+                    전체 보기
+                  </button>
+                </div>
+              ) : (
+                // categoryFilter가 'all'이면 7개만, 특정 필터 선택 시 전체 보기
+                (categoryFilter === 'all' ? filteredGames.slice(0, 7) : filteredGames).map((game, index) => {
                 const grade = getSignalGrade(game.signalScore);
                 return (
                   <div
                     key={game.id}
                     onClick={() => setSelectedGame(game)}
-                    className={`flex items-center gap-4 p-4 rounded-xl cursor-pointer transition-all border ${getAccelerationBg(game.wishlistAcceleration)} hover:scale-[1.01]`}
+                    className={`flex items-center gap-4 p-4 rounded-xl cursor-pointer transition-all border ${getAccelerationBg(game.signalScore)} hover:scale-[1.01]`}
                   >
                     <div className="text-2xl font-bold text-zinc-600 w-8">
                       {index + 1}
                     </div>
-                    <div className="text-3xl w-12 h-12 flex items-center justify-center bg-zinc-800/50 rounded-xl">
+                    <img 
+                      src={`https://cdn.cloudflare.steamstatic.com/steam/apps/${game.appId}/capsule_231x87.jpg`}
+                      alt={game.name}
+                      className="w-16 h-16 object-cover rounded-lg bg-zinc-800/50"
+                      onError={(e) => {
+                        e.target.style.display = 'none';
+                        e.target.nextSibling.style.display = 'flex';
+                      }}
+                    />
+                    <div className="hidden text-2xl w-16 h-16 items-center justify-center bg-zinc-800/50 rounded-lg">
                       {game.thumbnail}
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1 flex-wrap">
                         <span className="font-semibold text-white">{game.name}</span>
+                        {game.trendRank && game.trendRank <= 10 && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-500/20 text-red-400">
+                            Top {game.trendRank}
+                          </span>
+                        )}
                         {game.releaseStatus === 'coming_soon' && (
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-400">
                             출시 예정
@@ -391,10 +440,10 @@ export default function Home() {
                       </div>
                     </div>
                     <div className="text-center w-24 hidden sm:block">
-                      <div className={`text-xl font-bold ${getAccelerationColor(game.wishlistAcceleration)}`}>
-                        {game.wishlistAcceleration > 0 ? '+' : ''}{game.wishlistAcceleration}%
+                      <div className={`text-xl font-bold ${getAccelerationColor(game.redditBuzzScore || 0)}`}>
+                        {formatNumber(game.redditBuzzScore || 0)}
                       </div>
-                      <div className="text-[10px] text-zinc-500">가속도</div>
+                      <div className="text-[10px] text-zinc-500">Reddit 버즈</div>
                     </div>
                     <div className="text-center w-20">
                       <div className={`text-2xl font-bold ${
@@ -408,7 +457,8 @@ export default function Home() {
                     </div>
                   </div>
                 );
-              })}
+              })
+              )}
             </div>
           </div>
 
@@ -419,30 +469,26 @@ export default function Home() {
               <h2 className="text-lg font-semibold text-white flex items-center gap-2 mb-4">
                 <span className="text-purple-400">📊</span> 장르별 버즈
               </h2>
+              <div className="text-xs text-zinc-500 mb-3">Reddit 버즈 합산 기준</div>
               <div className="space-y-3">
                 {genreBuzzData.slice(0, 5).map((genre, index) => (
                   <div key={index} className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <span className="text-lg">
-                        {genre.trend === 'up' ? '📈' : genre.trend === 'down' ? '📉' : '➡️'}
-                      </span>
+                      <span className="text-xs font-bold text-zinc-600">#{index + 1}</span>
                       <span className="text-zinc-300 text-sm">{genre.genre}</span>
+                      <span className="text-xs text-zinc-600">({genre.gameCount}개)</span>
                     </div>
-                    <div className={`text-sm font-medium ${
-                      genre.acceleration > 30 ? 'text-emerald-400' :
-                      genre.acceleration > 0 ? 'text-green-400' :
-                      genre.acceleration < 0 ? 'text-red-400' : 'text-zinc-500'
-                    }`}>
-                      {genre.acceleration > 0 ? '+' : ''}{genre.acceleration}%
+                    <div className="text-sm font-medium text-purple-400">
+                      {genre.totalBuzz.toLocaleString()}
                     </div>
                   </div>
                 ))}
               </div>
               <div className="mt-4 pt-4 border-t border-zinc-800">
-                <div className="text-xs text-zinc-500 mb-2">🔥 떠오르는 장르</div>
+                <div className="text-xs text-zinc-500 mb-2">🔥 가장 핫한 장르</div>
                 <div className="flex flex-wrap gap-1">
-                  {genreBuzzData.filter(g => g.acceleration > 30).map((g, i) => (
-                    <span key={i} className="text-xs px-2 py-1 rounded-full bg-emerald-500/20 text-emerald-400">
+                  {genreBuzzData.slice(0, 3).map((g, i) => (
+                    <span key={i} className="text-xs px-2 py-1 rounded-full bg-purple-500/20 text-purple-400">
                       {g.genre}
                     </span>
                   ))}
@@ -450,25 +496,36 @@ export default function Home() {
               </div>
             </div>
 
-            {/* 신규 발견 */}
+            {/* 커뮤니티 화제 */}
             <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-5">
               <h2 className="text-lg font-semibold text-white flex items-center gap-2 mb-4">
-                <span className="text-blue-400">✨</span> 신규 발견
+                <span className="text-red-400">🔥</span> 커뮤니티 화제
               </h2>
+              <div className="text-xs text-zinc-500 mb-3">Reddit upvote 상위 3개</div>
               <div className="space-y-3">
                 {gamesWithScores
-                  .filter(g => g.firstDetected.includes('일'))
+                  .sort((a, b) => (b.redditBuzzScore || 0) - (a.redditBuzzScore || 0))
                   .slice(0, 3)
-                  .map((game) => (
+                  .map((game, idx) => (
                   <div key={game.id} onClick={() => setSelectedGame(game)} className="p-3 rounded-lg bg-zinc-800/50 hover:bg-zinc-800 cursor-pointer transition-all">
                     <div className="flex items-center gap-2 mb-1">
-                      <span className="text-lg">{game.thumbnail}</span>
-                      <span className="font-medium text-white text-sm">{game.name}</span>
+                      <span className="text-xs font-bold text-zinc-600">#{idx + 1}</span>
+                      <img 
+                        src={`https://cdn.cloudflare.steamstatic.com/steam/apps/${game.appId}/capsule_231x87.jpg`}
+                        alt={game.name}
+                        className="w-12 h-12 object-cover rounded-lg"
+                        onError={(e) => {
+                          e.target.style.display = 'none';
+                          e.target.nextSibling.style.display = 'inline';
+                        }}
+                      />
+                      <span className="hidden text-lg">{game.thumbnail}</span>
+                      <span className="font-medium text-white text-sm flex-1 truncate">{game.name}</span>
                     </div>
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-zinc-500">{game.firstDetected} 첫 감지</span>
-                      <span className={`font-medium ${getAccelerationColor(game.wishlistAcceleration)}`}>
-                        가속도 +{game.wishlistAcceleration}%
+                      <span className="text-zinc-500">Reddit 버즈</span>
+                      <span className="font-bold text-red-400">
+                        {(game.redditBuzzScore || 0).toLocaleString()} upvotes
                       </span>
                     </div>
                   </div>
@@ -482,14 +539,17 @@ export default function Home() {
                 <span className="text-green-400">📥</span> 데이터 내보내기
               </h2>
               <div className="space-y-2">
-                <button className="w-full py-2 px-3 bg-zinc-800 hover:bg-zinc-700 rounded-lg text-sm text-zinc-300 transition-colors flex items-center justify-center gap-2">
+                <button 
+                  onClick={downloadExcel}
+                  className="w-full py-2 px-3 bg-zinc-800 hover:bg-zinc-700 rounded-lg text-sm text-zinc-300 transition-colors flex items-center justify-center gap-2"
+                >
                   <span>📊</span> Excel 다운로드
                 </button>
-                <button className="w-full py-2 px-3 bg-zinc-800 hover:bg-zinc-700 rounded-lg text-sm text-zinc-300 transition-colors flex items-center justify-center gap-2">
+                <button 
+                  onClick={downloadCSV}
+                  className="w-full py-2 px-3 bg-zinc-800 hover:bg-zinc-700 rounded-lg text-sm text-zinc-300 transition-colors flex items-center justify-center gap-2"
+                >
                   <span>📄</span> CSV 다운로드
-                </button>
-                <button className="w-full py-2 px-3 bg-zinc-800 hover:bg-zinc-700 rounded-lg text-sm text-zinc-300 transition-colors flex items-center justify-center gap-2">
-                  <span>🔗</span> API 연동
                 </button>
               </div>
             </div>
@@ -520,12 +580,22 @@ export default function Home() {
             className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-1.5 text-sm text-zinc-300 focus:outline-none focus:border-emerald-500"
           >
             <option value="all">모든 장르</option>
+            <option value="Action">Action</option>
+            <option value="Adventure">Adventure</option>
+            <option value="RPG">RPG</option>
+            <option value="Strategy">Strategy</option>
+            <option value="FPS">FPS</option>
+            <option value="Simulation">Simulation</option>
+            <option value="Survival">Survival</option>
+            <option value="Sandbox">Sandbox</option>
             <option value="Horror">Horror</option>
-            <option value="Metroidvania">Metroidvania</option>
-            <option value="Souls-like">Souls-like</option>
-            <option value="Colony Sim">Colony Sim</option>
-            <option value="Cozy Sim">Cozy Sim</option>
-            <option value="Action RPG">Action RPG</option>
+            <option value="Roguelike">Roguelike</option>
+            <option value="Multiplayer">Multiplayer</option>
+            <option value="Racing">Racing</option>
+            <option value="Sports">Sports</option>
+            <option value="Puzzle">Puzzle</option>
+            <option value="Indie">Indie</option>
+            <option value="Casual">Casual</option>
           </select>
           <select 
             value={sortBy}
@@ -533,9 +603,9 @@ export default function Home() {
             className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-1.5 text-sm text-zinc-300 focus:outline-none focus:border-emerald-500"
           >
             <option value="signalScore">Signal Score 순</option>
-            <option value="acceleration">가속도 순</option>
-            <option value="wishlist">위시리스트 순</option>
-            <option value="sentiment">감성 점수 순</option>
+            <option value="reddit">Reddit 버즈 순</option>
+            <option value="reviews">리뷰 수 순</option>
+            <option value="playtime">플레이타임 순</option>
           </select>
         </div>
       </div>
@@ -546,10 +616,10 @@ export default function Home() {
           <div className="grid grid-cols-12 gap-4 px-5 py-3 bg-zinc-800/50 text-xs text-zinc-500 font-medium">
             <div className="col-span-3">게임</div>
             <div className="col-span-1 text-center">Signal</div>
-            <div className="col-span-2 text-center">가속도</div>
-            <div className="col-span-2 text-center">위시리스트</div>
-            <div className="col-span-1 text-center">감성</div>
-            <div className="col-span-2 text-center">플랫폼 신호</div>
+            <div className="col-span-2 text-center">Reddit 버즈</div>
+            <div className="col-span-2 text-center">Steam 리뷰</div>
+            <div className="col-span-2 text-center">플레이타임</div>
+            <div className="col-span-1 text-center">소유자</div>
             <div className="col-span-1 text-center">상태</div>
           </div>
           
@@ -563,7 +633,16 @@ export default function Home() {
                   className="grid grid-cols-12 gap-4 px-5 py-4 hover:bg-zinc-800/30 cursor-pointer transition-colors items-center"
                 >
                   <div className="col-span-3 flex items-center gap-3">
-                    <span className="text-2xl">{game.thumbnail}</span>
+                    <img 
+                      src={`https://cdn.cloudflare.steamstatic.com/steam/apps/${game.appId}/capsule_231x87.jpg`}
+                      alt={game.name}
+                      className="w-16 h-10 object-cover rounded"
+                      onError={(e) => {
+                        e.target.style.display = 'none';
+                        e.target.nextSibling.style.display = 'inline';
+                      }}
+                    />
+                    <span className="hidden text-2xl">{game.thumbnail}</span>
                     <div>
                       <div className="font-medium text-white">{game.name}</div>
                       <div className="text-xs text-zinc-500">{game.studio} · {game.genre}</div>
@@ -579,35 +658,21 @@ export default function Home() {
                     </span>
                   </div>
                   <div className="col-span-2 text-center">
-                    <div className={`text-lg font-bold ${getAccelerationColor(game.wishlistAcceleration)}`}>
-                      {game.wishlistAcceleration > 0 ? '+' : ''}{game.wishlistAcceleration}%
+                    <div className={`text-lg font-bold ${getAccelerationColor(game.redditBuzzScore || 0)}`}>
+                      {game.redditBuzzScore || 0}
                     </div>
-                    <div className="text-[10px] text-zinc-500">위시리스트 가속</div>
+                    <div className="text-[10px] text-zinc-500">7일 멘션 수</div>
                   </div>
                   <div className="col-span-2 text-center">
-                    <div className="text-zinc-300 font-medium">{formatNumber(game.wishlistCurrent)}</div>
-                    <div className="text-[10px] text-emerald-400">+{game.wishlistVelocity}% /7d</div>
+                    <div className="text-zinc-300 font-medium">{formatNumber(game.steamReviews || 0)}</div>
+                    <div className="text-[10px] text-emerald-400">긍정 리뷰</div>
+                  </div>
+                  <div className="col-span-2 text-center">
+                    <div className="text-zinc-300">{game.steamPlaytime || 0}분</div>
+                    <div className="text-[10px] text-zinc-500">평균 플레이</div>
                   </div>
                   <div className="col-span-1 text-center">
-                    <div className="text-zinc-300">{game.sentiment}%</div>
-                    <div className={`text-[10px] ${game.sentimentChange >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                      {game.sentimentChange >= 0 ? '+' : ''}{game.sentimentChange}%
-                    </div>
-                  </div>
-                  <div className="col-span-2 flex justify-center gap-2">
-                    <div className="text-center">
-                      <div className="text-xs text-zinc-400">{formatNumber(game.redditMentions7d)}</div>
-                      <div className="text-[10px] text-zinc-600">Reddit</div>
-                    </div>
-                    <div className="text-center">
-                      <div className="text-xs text-zinc-400">{formatNumber(game.twitchViewers)}</div>
-                      <div className="text-[10px] text-zinc-600">Twitch</div>
-                    </div>
-                    {game.crossPlatformSignal && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-400 self-center">
-                        동시↑
-                      </span>
-                    )}
+                    <div className="text-xs text-zinc-400">{game.steamOwners || '-'}</div>
                   </div>
                   <div className="col-span-1 text-center">
                     <span className={`text-xs px-2 py-1 rounded-full ${
@@ -631,7 +696,7 @@ export default function Home() {
   const GenreTab = () => (
     <div className="space-y-6">
       <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-6">
-        <h2 className="text-lg font-semibold text-white mb-6">장르별 버즈 트렌드</h2>
+        <h2 className="text-lg font-semibold text-white mb-6">장르별 버즈 트렌드 (실제 데이터)</h2>
         
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="space-y-4">
@@ -640,47 +705,50 @@ export default function Home() {
                 <div className="w-28 text-sm text-zinc-400">{genre.genre}</div>
                 <div className="flex-1 h-8 bg-zinc-800 rounded-lg overflow-hidden relative">
                   <div 
-                    className={`h-full rounded-lg transition-all ${
-                      genre.acceleration > 30 ? 'bg-gradient-to-r from-emerald-600 to-emerald-400' :
-                      genre.acceleration > 0 ? 'bg-gradient-to-r from-green-600 to-green-400' :
-                      'bg-gradient-to-r from-zinc-600 to-zinc-500'
-                    }`}
-                    style={{ width: `${Math.min(genre.mentions7d / 200, 100)}%` }}
+                    className="h-full rounded-lg transition-all bg-gradient-to-r from-purple-600 to-purple-400"
+                    style={{ width: `${Math.min((genre.totalBuzz / (genreBuzzData[0]?.totalBuzz || 1)) * 100, 100)}%` }}
                   />
                   <div className="absolute inset-0 flex items-center justify-end pr-3">
                     <span className="text-xs text-white font-medium">
-                      {formatNumber(genre.mentions7d)} 멘션
+                      {genre.totalBuzz.toLocaleString()} upvotes
                     </span>
                   </div>
                 </div>
-                <div className={`w-16 text-right text-sm font-medium ${
-                  genre.acceleration > 0 ? 'text-emerald-400' : 'text-red-400'
-                }`}>
-                  {genre.acceleration > 0 ? '+' : ''}{genre.acceleration}%
+                <div className="w-16 text-right text-xs text-zinc-500">
+                  {genre.gameCount}개
                 </div>
               </div>
             ))}
           </div>
           
           <div className="bg-zinc-800/50 rounded-xl p-5">
-            <h3 className="text-white font-medium mb-4">📌 이번 주 인사이트</h3>
+            <h3 className="text-white font-medium mb-4">📌 장르 분석</h3>
             <div className="space-y-3 text-sm text-zinc-300">
-              <p>• <span className="text-emerald-400 font-medium">Souls-like</span>와 <span className="text-emerald-400 font-medium">Cozy Sim</span> 장르가 동시에 급상승 중</p>
-              <p>• <span className="text-red-400 font-medium">Action RPG</span> 장르는 포화 상태, 버즈 감소 추세</p>
-              <p>• <span className="text-yellow-400 font-medium">Horror</span> 장르 내 신규 게임들이 주목받기 시작</p>
-              <p>• 인디 게임 중심의 <span className="text-blue-400 font-medium">Colony Sim</span> 장르 꾸준한 성장</p>
-            </div>
-            
-            <div className="mt-6 pt-4 border-t border-zinc-700">
-              <h4 className="text-white font-medium mb-3">🎯 투자 관점 추천</h4>
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                  <span className="text-zinc-300 text-sm">Souls-like + 신규 스튜디오 조합 주목</span>
+              <div className="p-3 bg-zinc-900/50 rounded-lg">
+                <div className="text-purple-400 font-medium mb-1">🏆 최고 인기 장르</div>
+                <div className="text-white">{genreBuzzData[0]?.genre || 'N/A'}</div>
+                <div className="text-xs text-zinc-500 mt-1">
+                  총 {genreBuzzData[0]?.totalBuzz.toLocaleString() || 0} upvotes
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                  <span className="text-zinc-300 text-sm">Cozy Sim 장르 내 차별화된 게임 탐색</span>
+              </div>
+              
+              <div className="p-3 bg-zinc-900/50 rounded-lg">
+                <div className="text-blue-400 font-medium mb-1">🎮 게임 수 최다</div>
+                <div className="text-white">
+                  {[...genreBuzzData].sort((a, b) => b.gameCount - a.gameCount)[0]?.genre || 'N/A'}
+                </div>
+                <div className="text-xs text-zinc-500 mt-1">
+                  {[...genreBuzzData].sort((a, b) => b.gameCount - a.gameCount)[0]?.gameCount || 0}개 게임 추적 중
+                </div>
+              </div>
+              
+              <div className="p-3 bg-zinc-900/50 rounded-lg">
+                <div className="text-emerald-400 font-medium mb-1">⚡ 평균 버즈 최고</div>
+                <div className="text-white">
+                  {[...genreBuzzData].sort((a, b) => b.avgBuzz - a.avgBuzz)[0]?.genre || 'N/A'}
+                </div>
+                <div className="text-xs text-zinc-500 mt-1">
+                  게임당 평균 {[...genreBuzzData].sort((a, b) => b.avgBuzz - a.avgBuzz)[0]?.avgBuzz.toLocaleString() || 0} upvotes
                 </div>
               </div>
             </div>
@@ -701,7 +769,16 @@ export default function Home() {
           <div className="p-6 border-b border-zinc-800">
             <div className="flex items-start justify-between">
               <div className="flex items-center gap-4">
-                <div className="text-5xl w-20 h-20 flex items-center justify-center bg-zinc-800 rounded-2xl">
+                <img 
+                  src={`https://cdn.cloudflare.steamstatic.com/steam/apps/${game.appId}/header.jpg`}
+                  alt={game.name}
+                  className="w-20 h-20 object-cover rounded-2xl bg-zinc-800"
+                  onError={(e) => {
+                    e.target.style.display = 'none';
+                    e.target.nextSibling.style.display = 'flex';
+                  }}
+                />
+                <div className="hidden text-5xl w-20 h-20 items-center justify-center bg-zinc-800 rounded-2xl">
                   {game.thumbnail}
                 </div>
                 <div>
@@ -732,129 +809,88 @@ export default function Home() {
           <div className="p-6 space-y-6">
             {/* Signal Score 브레이크다운 */}
             <div className="bg-zinc-800/30 rounded-xl p-5">
-              <h3 className="text-white font-medium mb-4">📊 Signal Score 분석</h3>
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-                <div className="text-center p-3 bg-zinc-800/50 rounded-lg">
-                  <div className={`text-xl md:text-2xl font-bold ${getAccelerationColor(game.wishlistAcceleration)}`}>
-                    +{game.wishlistAcceleration}%
+              <h3 className="text-white font-medium mb-4">📊 Signal Score 분석 (실제 데이터)</h3>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="text-center p-4 bg-zinc-800/50 rounded-lg">
+                  <div className={`text-2xl md:text-3xl font-bold ${getAccelerationColor(game.redditBuzzScore || 0)}`}>
+                    {game.redditBuzzScore || 0}
                   </div>
-                  <div className="text-xs text-zinc-500 mt-1">위시리스트 가속</div>
-                  <div className="text-[10px] text-zinc-600">가중치 30%</div>
+                  <div className="text-xs text-zinc-500 mt-1">Reddit 버즈</div>
+                  <div className="text-[10px] text-zinc-600">가중치 40%</div>
                 </div>
-                <div className="text-center p-3 bg-zinc-800/50 rounded-lg">
-                  <div className={`text-xl md:text-2xl font-bold ${getAccelerationColor(game.redditAcceleration)}`}>
-                    +{game.redditAcceleration}%
+                <div className="text-center p-4 bg-zinc-800/50 rounded-lg">
+                  <div className="text-2xl md:text-3xl font-bold text-emerald-400">
+                    {formatNumber(game.steamReviews || 0)}
                   </div>
-                  <div className="text-xs text-zinc-500 mt-1">Reddit 가속</div>
-                  <div className="text-[10px] text-zinc-600">가중치 20%</div>
+                  <div className="text-xs text-zinc-500 mt-1">Steam 리뷰 수</div>
+                  <div className="text-[10px] text-zinc-600">가중치 35%</div>
                 </div>
-                <div className="text-center p-3 bg-zinc-800/50 rounded-lg">
-                  <div className="text-xl md:text-2xl font-bold text-zinc-300">+{game.twitchGrowth}%</div>
-                  <div className="text-xs text-zinc-500 mt-1">Twitch 성장</div>
-                  <div className="text-[10px] text-zinc-600">가중치 15%</div>
-                </div>
-                <div className="text-center p-3 bg-zinc-800/50 rounded-lg">
-                  <div className="text-xl md:text-2xl font-bold text-zinc-300">+{game.googleTrendsGrowth}%</div>
-                  <div className="text-xs text-zinc-500 mt-1">Google 검색</div>
-                  <div className="text-[10px] text-zinc-600">가중치 15%</div>
-                </div>
-                <div className="text-center p-3 bg-zinc-800/50 rounded-lg">
-                  <div className="text-xl md:text-2xl font-bold text-emerald-400">{game.sentiment}%</div>
-                  <div className="text-xs text-zinc-500 mt-1">감성 점수</div>
-                  <div className="text-[10px] text-zinc-600">가중치 10%</div>
-                </div>
-                <div className="text-center p-3 bg-zinc-800/50 rounded-lg">
-                  <div className="text-xl md:text-2xl font-bold text-purple-400">
-                    {game.crossPlatformSignal ? '✓' : '-'}
+                <div className="text-center p-4 bg-zinc-800/50 rounded-lg">
+                  <div className="text-2xl md:text-3xl font-bold text-blue-400">
+                    {game.steamPlaytime || 0}분
                   </div>
-                  <div className="text-xs text-zinc-500 mt-1">크로스플랫폼</div>
-                  <div className="text-[10px] text-zinc-600">가중치 10%</div>
+                  <div className="text-xs text-zinc-500 mt-1">평균 플레이타임</div>
+                  <div className="text-[10px] text-zinc-600">가중치 25%</div>
                 </div>
-              </div>
-            </div>
-
-            {/* 가속도 차트 */}
-            <div className="bg-zinc-800/30 rounded-xl p-5">
-              <h3 className="text-white font-medium mb-4">🚀 위시리스트 추이 (최근 14일)</h3>
-              <div className="h-48 flex items-end gap-1">
-                {game.dailyData.map((value, i) => {
-                  const maxValue = Math.max(...game.dailyData);
-                  const height = (value / maxValue) * 100;
-                  const isRecent = i >= game.dailyData.length - 3;
-                  return (
-                    <div
-                      key={i}
-                      className={`flex-1 rounded-t transition-all ${
-                        isRecent 
-                          ? 'bg-gradient-to-t from-orange-600 to-red-400' 
-                          : 'bg-gradient-to-t from-emerald-600 to-emerald-400'
-                      } opacity-80 hover:opacity-100`}
-                      style={{ height: `${height}%` }}
-                      title={`Day ${i + 1}: ${formatNumber(value)}`}
-                    />
-                  );
-                })}
-              </div>
-              <div className="flex justify-between text-xs text-zinc-600 mt-2">
-                <span>14일 전</span>
-                <span className="text-orange-400">← 가속 구간</span>
-                <span>오늘</span>
               </div>
             </div>
 
             {/* 상세 정보 그리드 */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="bg-zinc-800/30 rounded-xl p-5">
-                <h3 className="text-white font-medium mb-4">📱 플랫폼별 신호</h3>
+                <h3 className="text-white font-medium mb-4">📊 Steam 데이터 (실제)</h3>
                 <div className="space-y-3">
                   <div className="flex justify-between items-center py-2 border-b border-zinc-700/50">
-                    <span className="text-zinc-400">Steam 위시리스트</span>
+                    <span className="text-zinc-400">소유자 수</span>
                     <div className="text-right">
-                      <span className="text-white font-medium">{formatNumber(game.wishlistCurrent)}</span>
-                      <span className="text-emerald-400 text-sm ml-2">+{game.wishlistVelocity}%</span>
+                      <span className="text-white font-medium">{game.steamOwners || '-'}</span>
                     </div>
                   </div>
                   <div className="flex justify-between items-center py-2 border-b border-zinc-700/50">
-                    <span className="text-zinc-400">Reddit 멘션 (7일)</span>
+                    <span className="text-zinc-400">긍정 리뷰</span>
                     <div className="text-right">
-                      <span className="text-white font-medium">{game.redditMentions7d}</span>
-                      <span className="text-emerald-400 text-sm ml-2">+{game.redditAcceleration}%</span>
+                      <span className="text-emerald-400 font-medium">{formatNumber(game.steamReviews || 0)}</span>
                     </div>
                   </div>
                   <div className="flex justify-between items-center py-2 border-b border-zinc-700/50">
-                    <span className="text-zinc-400">Twitch 시청자</span>
+                    <span className="text-zinc-400">부정 리뷰</span>
                     <div className="text-right">
-                      <span className="text-white font-medium">{formatNumber(game.twitchViewers)}</span>
-                      <span className="text-emerald-400 text-sm ml-2">+{game.twitchGrowth}%</span>
+                      <span className="text-red-400 font-medium">{formatNumber(game.steamReviewsNegative || 0)}</span>
                     </div>
                   </div>
                   <div className="flex justify-between items-center py-2">
-                    <span className="text-zinc-400">Google Trends</span>
-                    <span className="text-emerald-400 font-medium">+{game.googleTrendsGrowth}%</span>
+                    <span className="text-zinc-400">평균 플레이타임</span>
+                    <span className="text-white font-medium">{game.steamPlaytime || 0}분</span>
                   </div>
                 </div>
               </div>
 
               <div className="bg-zinc-800/30 rounded-xl p-5">
-                <h3 className="text-white font-medium mb-4">🏢 스튜디오 정보</h3>
+                <h3 className="text-white font-medium mb-4">💬 Reddit 데이터 (실제)</h3>
                 <div className="space-y-3">
-                  <div className="flex justify-between py-2 border-b border-zinc-700/50">
-                    <span className="text-zinc-400">스튜디오</span>
-                    <span className="text-white">{game.studio}</span>
+                  <div className="flex justify-between items-center py-2 border-b border-zinc-700/50">
+                    <span className="text-zinc-400">7일 멘션</span>
+                    <div className="text-right">
+                      <span className="text-white font-medium">{game.redditMentions7d || 0}</span>
+                    </div>
                   </div>
-                  <div className="flex justify-between py-2 border-b border-zinc-700/50">
-                    <span className="text-zinc-400">출시 상태</span>
-                    <span className={game.releaseStatus === 'coming_soon' ? 'text-blue-400' : 'text-zinc-300'}>
-                      {game.releaseStatus === 'coming_soon' ? `출시 예정 (${game.releaseDate})` : '출시됨'}
-                    </span>
+                  <div className="flex justify-between items-center py-2 border-b border-zinc-700/50">
+                    <span className="text-zinc-400">30일 멘션</span>
+                    <div className="text-right">
+                      <span className="text-white font-medium">{game.redditMentions30d || 0}</span>
+                    </div>
                   </div>
-                  <div className="flex justify-between py-2 border-b border-zinc-700/50">
+                  <div className="flex justify-between items-center py-2 border-b border-zinc-700/50">
+                    <span className="text-zinc-400">버즈 점수</span>
+                    <div className="text-right">
+                      <span className={`font-medium ${getAccelerationColor(game.redditBuzzScore || 0)}`}>
+                        {game.redditBuzzScore || 0}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex justify-between items-center py-2">
                     <span className="text-zinc-400">첫 감지일</span>
                     <span className="text-white">{game.firstDetected}</span>
-                  </div>
-                  <div className="flex justify-between py-2">
-                    <span className="text-zinc-400">Steam 페이지</span>
-                    <a href="#" className="text-blue-400 hover:underline">바로가기 →</a>
                   </div>
                 </div>
               </div>
@@ -895,27 +931,36 @@ export default function Home() {
             </div>
             
             <div className="flex items-center gap-2 md:gap-4">
-              <div className="flex bg-zinc-800 rounded-lg p-1">
-                {['24h', '7d', '30d'].map((range) => (
-                  <button
-                    key={range}
-                    onClick={() => setTimeRange(range)}
-                    className={`px-2 md:px-3 py-1.5 text-xs md:text-sm rounded-md transition-colors ${
-                      timeRange === range
-                        ? 'bg-emerald-600 text-white'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    {range}
-                  </button>
-                ))}
+              {lastUpdated && (
+                <div className="text-xs text-zinc-500">
+                  마지막 업데이트: {lastUpdated.toLocaleTimeString('ko-KR')}
+                </div>
+              )}
+              
+              <div className="px-3 py-1.5 bg-zinc-800/50 border border-zinc-700 rounded-lg text-xs text-zinc-400">
+                최근 2주간 데이터
               </div>
               
-              <button className="relative p-2 text-zinc-400 hover:text-white transition-colors">
+              <button 
+                onClick={collectNewData}
+                disabled={isCollecting}
+                className={`px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+                  isCollecting 
+                    ? 'bg-zinc-700 text-zinc-500 cursor-not-allowed'
+                    : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                }`}
+              >
+                {isCollecting ? '수집 중...' : '🔄 데이터 수집'}
+              </button>
+              
+              <button 
+                onClick={fetchGames}
+                className="p-2 text-zinc-400 hover:text-white transition-colors"
+                title="새로고침"
+              >
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                 </svg>
-                <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full animate-pulse"></span>
               </button>
             </div>
           </div>
@@ -948,18 +993,41 @@ export default function Home() {
 
       {/* 메인 컨텐츠 */}
       <main className="max-w-7xl mx-auto px-4 md:px-6 py-6">
-        {activeTab === 'overview' && <OverviewTab />}
-        {activeTab === 'trending' && <TrendingTab />}
-        {activeTab === 'genre' && <GenreTab />}
-        {activeTab === 'watchlist' && (
-          <div className="text-center py-20 text-zinc-500">
-            Watchlist 탭 - 추후 구현 예정
+        {loading ? (
+          <div className="flex items-center justify-center py-20">
+            <div className="text-center">
+              <div className="animate-spin text-5xl mb-4">⚙️</div>
+              <div className="text-zinc-400">데이터 로딩 중...</div>
+            </div>
           </div>
-        )}
-        {activeTab === 'reports' && (
-          <div className="text-center py-20 text-zinc-500">
-            Reports 탭 - 추후 구현 예정
+        ) : games.length === 0 ? (
+          <div className="text-center py-20">
+            <div className="text-5xl mb-4">📭</div>
+            <div className="text-zinc-400 mb-4">아직 수집된 데이터가 없습니다</div>
+            <button 
+              onClick={collectNewData}
+              disabled={isCollecting}
+              className="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-medium transition-colors"
+            >
+              {isCollecting ? '수집 중...' : '🔄 첫 데이터 수집 시작'}
+            </button>
           </div>
+        ) : (
+          <>
+            {activeTab === 'overview' && <OverviewTab />}
+            {activeTab === 'trending' && <TrendingTab />}
+            {activeTab === 'genre' && <GenreTab />}
+            {activeTab === 'watchlist' && (
+              <div className="text-center py-20 text-zinc-500">
+                Watchlist 탭 - 추후 구현 예정
+              </div>
+            )}
+            {activeTab === 'reports' && (
+              <div className="text-center py-20 text-zinc-500">
+                Reports 탭 - 추후 구현 예정
+              </div>
+            )}
+          </>
         )}
       </main>
 
